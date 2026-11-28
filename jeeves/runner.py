@@ -1,6 +1,5 @@
 """Append endpoint retrievals and validate their saved crates."""
 
-import json
 import os
 import shutil
 import sys
@@ -15,8 +14,8 @@ from docs_macros.definitions import ContextExample
 from docs_macros.endpoints import endpoint_label
 from docs_macros.storage import storage_name
 
-TRANSIENT_HTTP_STATUSES = frozenset((429, 504))
-RETRIEVAL_ID = "#retrieval"
+# The CLI emits this status after saving a failed endpoint retrieval.
+CAPTURED_ENDPOINT_FAILURE = 3
 MINIMUM_EXIT_CODE = -128
 MAXIMUM_EXIT_CODE = 256
 PROCESS_EXIT_CODES = range(MINIMUM_EXIT_CODE, MAXIMUM_EXIT_CODE)
@@ -68,10 +67,7 @@ def _retrieve(example, endpoint, directory):
         destination = _save_capture(output, directory)
     if _validate(name, destination):
         return True
-    return (
-        completed.exit_code != 0
-        and _http_status(destination) not in TRANSIENT_HTTP_STATUSES
-    )
+    return completed.exit_code not in {0, CAPTURED_ENDPOINT_FAILURE}
 
 
 def _retrieve_context(example, directory):
@@ -118,21 +114,6 @@ def _save_capture(output, directory):
         shutil.copytree(output, staging, dirs_exist_ok=True)
         os.replace(staging, destination)
     return destination
-
-
-def _http_status(destination):
-    document = json.loads((destination / "ro-crate-metadata.json").read_text())
-    action = next(
-        entity for entity in document["@graph"] if entity.get("@id") == RETRIEVAL_ID
-    )
-    description = action["description"] if "description" in action else ""
-    prefix = "HTTP "
-    if not description.startswith(prefix):
-        return None
-    number = description.removeprefix(prefix).split(";", 1)[0]
-    if not number.isdecimal():
-        return None
-    return int(number)
 
 
 def _validate(name, destination):
