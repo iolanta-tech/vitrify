@@ -480,8 +480,8 @@ mod tests {
         let to = dir.join("results.csv");
         fs::write(&to, b"OLD").unwrap();
 
-        let failure = write_crate(response(500, Some("text/csv"), b"boom"), &dir, &exchange())
-            .unwrap_err();
+        let failure =
+            write_crate(response(500, Some("text/csv"), b"boom"), &dir, &exchange()).unwrap_err();
         assert!(failure.is_endpoint_failure());
         assert_eq!(fs::read(&to).unwrap(), b"OLD");
         let action = crate_entity(&dir, "#retrieval");
