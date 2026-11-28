@@ -1,7 +1,7 @@
 //! One SPARQL retrieval: POST the query, then write the result and its crate.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::time::Instant;
 
@@ -79,9 +79,9 @@ fn record_attempt(
         let status = response.status();
         response_status = Some(status.as_u16());
         if !status.is_success() {
-            return Err(Error::new(format!("endpoint returned HTTP {status}")));
+            return Err(Error::endpoint(format!("endpoint returned HTTP {status}")));
         }
-        http::check_content_encoding(&response)?;
+        http::check_content_encoding(&response).map_err(Error::mark_endpoint_failure)?;
         media_type = http::response_media_type(&response);
         let extension = sparql::extension_for_media_type(media_type.as_deref())
             .or_else(|| exchange.format.map(|f| f.extension))
@@ -167,7 +167,7 @@ fn perform(
     accept: Option<&'static str>,
 ) -> Result<(Response<Body>, String)> {
     let mut target = endpoint.to_string();
-    for _ in 0..=MAX_REDIRECTS {
+    for hop in 0..=MAX_REDIRECTS {
         let mut builder = Request::builder().method(Method::POST).uri(target.as_str());
         if let Some(accept) = accept {
             builder = builder.header(ACCEPT, HeaderValue::from_static(accept));
@@ -175,21 +175,34 @@ fn perform(
         let request = builder
             .header(CONTENT_TYPE, HeaderValue::from_static(QUERY_CONTENT_TYPE))
             .body(Body::from(query.as_bytes().to_vec()))
-            .map_err(|e| Error::new(format!("could not build the request to {target}: {e}")))?;
+            .map_err(|cause| {
+                let error = Error::new(format!("could not build the request to {target}: {cause}"));
+                if hop == 0 {
+                    error
+                } else {
+                    error.mark_endpoint_failure()
+                }
+            })?;
 
-        let response = client
-            .request(request)
-            .map_err(|e| Error::new(format!("request to {target} failed: {e}")))?;
+        let response = client.request(request).map_err(|cause| {
+            let error = Error::new(format!("request to {target} failed: {cause}"));
+            if hop == 0 && cause.kind() == ErrorKind::InvalidInput {
+                error
+            } else {
+                error.mark_endpoint_failure()
+            }
+        })?;
 
         let status = response.status();
         if status.is_redirection() {
             match status {
                 StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT => {
-                    target = http::redirect_target(&response, &target)?;
+                    target = http::redirect_target(&response, &target)
+                        .map_err(Error::mark_endpoint_failure)?;
                     continue;
                 }
                 other => {
-                    return Err(Error::new(format!(
+                    return Err(Error::endpoint(format!(
                         "endpoint returned redirect {other}, which is not followed for a POST query"
                     )));
                 }
@@ -197,7 +210,7 @@ fn perform(
         }
         return Ok((response, target));
     }
-    Err(Error::new(format!(
+    Err(Error::endpoint(format!(
         "endpoint exceeded the redirect limit of {MAX_REDIRECTS}"
     )))
 }
@@ -239,7 +252,7 @@ fn stream_body(response: Response<Body>, path: &Path) -> Result<(u64, String)> {
     loop {
         let n = reader
             .read(&mut buffer)
-            .map_err(|e| Error::new(format!("could not read the response body: {e}")))?;
+            .map_err(|e| Error::endpoint(format!("could not read the response body: {e}")))?;
         if n == 0 {
             break;
         }
@@ -467,7 +480,9 @@ mod tests {
         let to = dir.join("results.csv");
         fs::write(&to, b"OLD").unwrap();
 
-        assert!(write_crate(response(500, Some("text/csv"), b"boom"), &dir, &exchange(),).is_err());
+        let failure =
+            write_crate(response(500, Some("text/csv"), b"boom"), &dir, &exchange()).unwrap_err();
+        assert!(failure.is_endpoint_failure());
         assert_eq!(fs::read(&to).unwrap(), b"OLD");
         let action = crate_entity(&dir, "#retrieval");
         assert_eq!(
@@ -504,7 +519,8 @@ mod tests {
             .header(CONTENT_TYPE, "text/csv")
             .body(Body::from_read(Interrupted(false)))
             .unwrap();
-        assert!(write_crate(response, &dir, &exchange()).is_err());
+        let failure = write_crate(response, &dir, &exchange()).unwrap_err();
+        assert!(failure.is_endpoint_failure());
         assert_eq!(fs::read(dir.join("results.csv")).unwrap(), b"s\npa");
         let action = crate_entity(&dir, "#retrieval");
         assert_eq!(
@@ -515,6 +531,21 @@ mod tests {
         assert_eq!(
             crate_entity(&dir, "results.csv")["description"],
             "Incomplete response from a failed retrieval."
+        );
+    }
+
+    #[test]
+    fn local_file_error_is_not_an_endpoint_failure() {
+        let dir = unique_dir();
+        fs::create_dir(dir.join("results.csv")).unwrap();
+
+        let failure =
+            write_crate(response(200, Some("text/csv"), b"s\n"), &dir, &exchange()).unwrap_err();
+
+        assert!(!failure.is_endpoint_failure());
+        assert_eq!(
+            crate_entity(&dir, "#retrieval")["actionStatus"]["@id"],
+            "http://schema.org/FailedActionStatus"
         );
     }
 

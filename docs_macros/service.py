@@ -37,12 +37,16 @@ class CatalogService:
             tempfile.TemporaryFile(mode="w+", encoding="utf-8")
         )
         self.discarded = self.resources.enter_context(_devnull())
-        arguments = [str(self.directory), "--host", "127.0.0.1", "--port", str(port)]
+        directory = self.directory.resolve()
+        arguments = ["--directory", str(directory)]
         for pattern in self._patterns:
             arguments.extend(("--pattern", pattern))
-        arguments.append("--no-watch")
+        arguments.extend(
+            ("http", "--host", "127.0.0.1", "--port", str(port), "--no-watch")
+        )
         self.process = sh.sparqld(
             *arguments,
+            _cwd=str(directory),
             _bg=True,
             _bg_exc=False,
             _out=self.discarded,

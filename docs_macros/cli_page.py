@@ -4,6 +4,7 @@ import re
 
 from mkdocs_macros_sparqld import run_query
 from mkdocs_macros_sparqld.render import parse_result
+from mkdocs_macros_sparqld.table import SelectBindings
 
 from docs_macros.query_files import load_query
 
@@ -35,10 +36,10 @@ def _select(name, command=None):
         if re.fullmatch(r"[a-z]+", command) is None:
             raise ValueError(f"Invalid CLI command: {command}")
         query = query.replace("COMMAND", command)
-    rows = parse_result(*run_query(query))
-    if not isinstance(rows, list):
+    bindings = parse_result(*run_query(query))
+    if not isinstance(bindings, SelectBindings):
         raise ValueError(f"{name} must return rows")
-    return rows
+    return bindings.rows
 
 
 def _argument_row(row):

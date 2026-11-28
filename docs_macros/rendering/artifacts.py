@@ -8,6 +8,7 @@ from types import MappingProxyType
 from markdown.extensions.toc import slugify_unicode
 from mkdocs_macros_sparqld import run_query
 from mkdocs_macros_sparqld.render import parse_result
+from mkdocs_macros_sparqld.table import SelectBindings
 
 from docs_macros.rendering.media_types import encoding_format_query
 
@@ -51,7 +52,10 @@ def file_media_type(crate_dir, file_name):
     if file_name == METADATA:
         return "application/ld+json"
     content_type, body = run_query(encoding_format_query(crate_dir, file_name))
-    return next(iter(parse_result(content_type, body)), {}).get("format", "")
+    bindings = parse_result(content_type, body)
+    if not isinstance(bindings, SelectBindings):
+        raise ValueError("The file media type query must return rows")
+    return next(iter(bindings.rows), {}).get("format", "")
 
 
 def file_icon(file_name, media_type):

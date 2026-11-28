@@ -1,0 +1,2 @@
+directory = "docs"
+patterns = ["!examples/**/context.jsonld", "!examples/**/context.yamlld"]
