@@ -34,9 +34,17 @@ class EndpointHandler(BaseHTTPRequestHandler):
         query = self.rfile.read(int(self.headers["Content-Length"]))
         request = (self.path, query, self.headers.get("Accept"))
         self.server.received.append(request)
+        if self.path == "/disconnect":
+            return
+        if self.path == "/invalid-redirect":
+            self.send_response(HTTPStatus.TEMPORARY_REDIRECT)
+            self.send_header("Location", "http://example.org/has space")
+            self.end_headers()
+            return
         self.send_response(
             {
                 "/failure": HTTPStatus.SERVICE_UNAVAILABLE,
+                "/bad-gateway": HTTPStatus.BAD_GATEWAY,
                 "/gateway-timeout": HTTPStatus.GATEWAY_TIMEOUT,
                 "/rate-limit": HTTPStatus.TOO_MANY_REQUESTS,
             }.get(self.path, HTTPStatus.OK)
@@ -67,7 +75,7 @@ def _assert_recorded_requests(test, before):
     ]
 
 
-class RunnerTests(HistoryFixture):
+class RunnerFixture(HistoryFixture):
     def setup_method(self):
         super().setup_method()
         sh.cargo("build", "--quiet")
@@ -81,6 +89,8 @@ class RunnerTests(HistoryFixture):
         self.base = f"http://127.0.0.1:{port}"
         self.endpoints = (f"{self.base}/failure", f"{self.base}/success")
 
+
+class RunnerTests(RunnerFixture):
     def test_runner_continues_and_preserves_history(self, monkeypatch):
         definitions = {
             name: Example(
@@ -94,26 +104,27 @@ class RunnerTests(HistoryFixture):
             context.setattr(example_runner, "_validate", validate)
             with contextlib.redirect_stdout(io.StringIO()):
                 for _ in range(2):
-                    assert example_runner.run_examples(definitions, self.root)
+                    assert not example_runner.run_examples(definitions, self.root)
                 assert validate.call_count == 8
         self._assert_captures()
         _assert_recorded_requests(self, before)
 
-    def test_timeout_and_rate_limit_succeed(self, monkeypatch):
+    def test_endpoint_failures_are_saved(self):
         endpoints = (
+            f"{self.base}/bad-gateway",
             f"{self.base}/gateway-timeout",
             f"{self.base}/rate-limit",
+            f"{self.base}/disconnect",
+            f"{self.base}/invalid-redirect",
         )
         settings = Example("limits", "Limits", QUERY, endpoints)
-        with monkeypatch.context() as context:
-            context.setattr(example_runner, "_validate", RecordedCall(False))
-            with contextlib.redirect_stdout(io.StringIO()):
-                failed = example_runner.run_examples(
-                    {settings.name: settings}, self.root
-                )
-        assert not failed
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert not example_runner.run_examples({settings.name: settings}, self.root)
         captures = list((self.root / settings.name).iterdir())
-        assert len(captures) == 2
+        assert len(captures) == len(endpoints)
+        assert {_retrieval_status(capture) for capture in captures} == {
+            "FailedActionStatus"
+        }
 
     def test_context_example_saves_both(self):
         settings = ContextExample("annotation", "Annotation", f"{self.base}/success")
@@ -140,7 +151,7 @@ class RunnerTests(HistoryFixture):
     def test_generated_crates_validate(self):
         settings = Example("migration", "Migration", QUERY, self.endpoints, "csv")
         with contextlib.redirect_stdout(io.StringIO()):
-            assert example_runner.run_examples({settings.name: settings}, self.root)
+            assert not example_runner.run_examples({settings.name: settings}, self.root)
         attempts = list((self.root / settings.name).iterdir())
         assert len(attempts) == 2
         for attempt in attempts:
@@ -169,6 +180,26 @@ class RunnerTests(HistoryFixture):
                     "FailedActionStatus",
                     "CompletedActionStatus",
                 }
+
+
+class RunnerFailureTests(RunnerFixture):
+    def test_invalid_crate_fails(self, monkeypatch):
+        settings = Example("invalid-crate", "Invalid crate", QUERY, self.endpoints[:1])
+        monkeypatch.setattr(example_runner, "_validate", RecordedCall(True))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert example_runner.run_examples({settings.name: settings}, self.root)
+
+    def test_missing_capture_fails(self):
+        settings = Example("empty-query", "Empty query", "", self.endpoints[:1])
+        assert example_runner.run_examples({settings.name: settings}, self.root)
+
+    def test_blocked_port_fails(self):
+        endpoint = "http://127.0.0.1:25"
+        settings = Example("blocked-port", "Blocked port", QUERY, (endpoint,))
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert example_runner.run_examples({settings.name: settings}, self.root)
+        capture = next((self.root / settings.name).iterdir())
+        assert _retrieval_status(capture) == "FailedActionStatus"
 
 
 def _retrieval_status(attempt):
