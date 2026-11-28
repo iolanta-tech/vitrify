@@ -48,12 +48,8 @@ plugins:
   - search
   - macros:
       module_name: docs_macros
-      modules: [docs_macros.sparqld_patterns, mkdocs_macros_sparqld]
+      modules: [mkdocs_macros_sparqld]
       on_error_fail: true
-
-extra:
-  sparqld:
-    directory: docs
 
 exclude_docs: |
   **/AGENTS.md
