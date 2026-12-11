@@ -33,7 +33,9 @@ class FileTabs:
             f'data-tab-target="{artifacts.tab_input_id(file_path.name)}"></span>'
             for file_path in files
         ]
-        tabs = [self._tab(capture, file_path, repo_url, page_url) for file_path in files]
+        tabs = [
+            self._tab(capture, file_path, repo_url, page_url) for file_path in files
+        ]
         anchors = "\n\n".join(anchors)
         tabs = "".join(tabs)
         return f"{_notice(capture)}{anchors}\n\n{tabs}"
@@ -41,7 +43,9 @@ class FileTabs:
     def _tab(self, capture, file_path, repo_url, page_url):
         repository_path = file_path.relative_to(artifacts.ROOT_DIR).as_posix()
         github_url = f"{repo_url.rstrip('/')}/blob/main/{repository_path}"
-        documentation_path = file_path.relative_to(artifacts.ROOT_DIR / "docs").as_posix()
+        documentation_path = file_path.relative_to(
+            artifacts.ROOT_DIR / "docs"
+        ).as_posix()
         download = get_relative_url(documentation_path, page_url)
         return render_template(
             "file-tab.md",
