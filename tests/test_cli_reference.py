@@ -31,6 +31,5 @@ class CliReferenceTests:
         assert cards.index("sparql") < cards.index("context")
 
 
-
 def _macros():
     return CliMacros(Sparqld(config=DOCS.parent / "sparqld.toml", watch=False))
