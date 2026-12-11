@@ -10,7 +10,6 @@ from docs_macros.catalog import catalog, configure_catalog
 from docs_macros.definitions import ContextExample
 from docs_macros.endpoints import endpoint_key
 from docs_macros.history import captures, endpoints
-from docs_macros.lifecycle import on_build_error as on_build_error
 from docs_macros.navigation import register_examples
 from docs_macros.pages import context_template, example_template, generated_files
 
