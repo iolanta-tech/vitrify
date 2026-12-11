@@ -1,23 +1,32 @@
 """Reload the build dataset after a failed documentation render."""
 
-from mkdocs_macros_sparqld import run_query, stop_server
-from mkdocs_macros_sparqld.render import parse_result
-from mkdocs_macros_sparqld.server import configure
+from types import SimpleNamespace
 
-from docs_macros.site import on_build_error
+from mkdocs_macros_sparqld import define_env
+
 from catalog_fixtures import CatalogFixture
 
 ASK_CAPTURE = "ASK { <urn:capture> <urn:status> <urn:saved> }"
 
 
+def _environment(root):
+    return SimpleNamespace(
+        project_dir=root,
+        conf={"docs_dir": str(root)},
+        macro=lambda function: function,
+        filter=lambda function: function,
+    )
+
+
 class BuildRecoveryTests(CatalogFixture):
     def test_failed_build_reloads_dataset(self):
-        configure(project_dir=self.root, directory=self.root, binary="sparqld")
-        self.add_cleanup(stop_server)
-        assert not parse_result(*run_query(ASK_CAPTURE))
+        first = _environment(self.root)
+        define_env(first)
+        assert not bool(first.sparqld.query(ASK_CAPTURE))
         (self.root / "capture.ttl").write_text(
             "<urn:capture> <urn:status> <urn:saved> .\n"
         )
-        assert not parse_result(*run_query(ASK_CAPTURE))
-        on_build_error(RuntimeError("render failed"))
-        assert parse_result(*run_query(ASK_CAPTURE))
+        assert not bool(first.sparqld.query(ASK_CAPTURE))
+        retry = _environment(self.root)
+        define_env(retry)
+        assert bool(retry.sparqld.query(ASK_CAPTURE))

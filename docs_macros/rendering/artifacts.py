@@ -1,14 +1,14 @@
 """Discover crate artifacts and their presentation metadata."""
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from textwrap import indent
 from types import MappingProxyType
 
 from markdown.extensions.toc import slugify_unicode
-from mkdocs_macros_sparqld import run_query
-from mkdocs_macros_sparqld.render import parse_result
-from mkdocs_macros_sparqld.table import SelectBindings
+from pyoxigraph import QuerySolutions
+from sparqld import Sparqld
 
 from docs_macros.rendering.media_types import encoding_format_query
 
@@ -48,14 +48,22 @@ def crate_files(crate_dir):
     return tuple(crate_dir / name for name in names if (crate_dir / name).is_file())
 
 
-def file_media_type(crate_dir, file_name):
-    if file_name == METADATA:
-        return "application/ld+json"
-    content_type, body = run_query(encoding_format_query(crate_dir, file_name))
-    bindings = parse_result(content_type, body)
-    if not isinstance(bindings, SelectBindings):
-        raise ValueError("The file media type query must return rows")
-    return next(iter(bindings.rows), {}).get("format", "")
+@dataclass
+class ArtifactMetadata:
+    """Read artifact metadata from the documentation dataset."""
+
+    sparqld: Sparqld
+
+    def file_media_type(self, crate_dir, file_name):
+        if file_name == METADATA:
+            return "application/ld+json"
+        rows = self.sparqld.query(encoding_format_query(crate_dir, file_name))
+        if not isinstance(rows, QuerySolutions):
+            raise ValueError("The file media type query must return rows")
+        row = next(iter(rows), None)
+        if row is None or row["format"] is None:
+            return ""
+        return row["format"].value
 
 
 def file_icon(file_name, media_type):
