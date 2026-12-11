@@ -1,20 +1,43 @@
 """Render CLI reference tables from the sparqld model."""
 
 import re
+from dataclasses import dataclass
 
-from mkdocs_macros_sparqld import run_query
-from mkdocs_macros_sparqld.render import parse_result
-from mkdocs_macros_sparqld.table import SelectBindings
+from pyoxigraph import QuerySolutions
+from sparqld import Sparqld
 
 from docs_macros.query_files import load_query
 
 
-def cli_arguments(command):
-    return argument_table(_select("cli-arguments.rq", command))
+@dataclass
+class CliMacros:
+    """Render CLI references using the documentation dataset."""
 
+    sparqld: Sparqld
 
-def cli_commands():
-    return command_cards(_select("cli-commands.rq"))
+    def cli_arguments(self, command):
+        return argument_table(self._select("cli-arguments.rq", command))
+
+    def cli_commands(self):
+        return command_cards(self._select("cli-commands.rq"))
+
+    def _select(self, name, command=None):
+        query = load_query(name)
+        if command is not None:
+            if re.fullmatch(r"[a-z]+", command) is None:
+                raise ValueError(f"Invalid CLI command: {command}")
+            query = query.replace("COMMAND", command)
+        solutions = self.sparqld.query(query)
+        if not isinstance(solutions, QuerySolutions):
+            raise ValueError(f"{name} must return rows")
+        columns = [projection.value for projection in solutions.variables]
+        return [
+            {
+                column: "" if term is None else term.value
+                for column, term in zip(columns, row, strict=True)
+            }
+            for row in solutions
+        ]
 
 
 def argument_table(rows):
@@ -28,18 +51,6 @@ def argument_table(rows):
 
 def command_cards(rows):
     return "\n\n".join(_card(row) for row in rows)
-
-
-def _select(name, command=None):
-    query = load_query(name)
-    if command is not None:
-        if re.fullmatch(r"[a-z]+", command) is None:
-            raise ValueError(f"Invalid CLI command: {command}")
-        query = query.replace("COMMAND", command)
-    bindings = parse_result(*run_query(query))
-    if not isinstance(bindings, SelectBindings):
-        raise ValueError(f"{name} must return rows")
-    return bindings.rows
 
 
 def _argument_row(row):
