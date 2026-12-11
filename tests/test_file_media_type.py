@@ -32,7 +32,10 @@ def _dataset(media_type=None):
 
 class FileMediaTypeTests:
     def test_unindexed_file_media_type_is_empty(self):
-        assert artifacts.ArtifactMetadata(_dataset()).file_media_type(CRATE, "query.rq") == ""
+        assert (
+            artifacts.ArtifactMetadata(_dataset()).file_media_type(CRATE, "query.rq")
+            == ""
+        )
 
     def test_directory_with_unindexed_files_renders(self):
         metadata = artifacts.ArtifactMetadata(_dataset())
@@ -41,9 +44,13 @@ class FileMediaTypeTests:
         assert "[`results.csv`](#file-resultscsv)" in preview
 
     def test_metadata_file_is_json_ld(self):
-        media_type = artifacts.ArtifactMetadata(_dataset()).file_media_type(CRATE, artifacts.METADATA)
+        media_type = artifacts.ArtifactMetadata(_dataset()).file_media_type(
+            CRATE, artifacts.METADATA
+        )
         assert media_type == "application/ld+json"
 
     def test_result_media_type_comes_from_sparqld(self):
-        media_type = artifacts.ArtifactMetadata(_dataset("text/csv")).file_media_type(CRATE, "results.csv")
+        media_type = artifacts.ArtifactMetadata(_dataset("text/csv")).file_media_type(
+            CRATE, "results.csv"
+        )
         assert media_type == "text/csv"
