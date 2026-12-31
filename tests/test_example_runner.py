@@ -17,8 +17,8 @@ from fixture import RecordedCall
 from catalog_fixtures import QUERY
 
 CSV_MEDIA_TYPE = "text/csv"
-EXIT_STATUS_LIMIT = 256
-ANY_EXIT = range(EXIT_STATUS_LIMIT)
+VALIDATE = "_validate"
+VALIDATION_ATTEMPTS = 8
 
 
 class EndpointHandler(BaseHTTPRequestHandler):
@@ -75,6 +75,15 @@ def _assert_recorded_requests(test, before):
     ]
 
 
+def _validate_with_retries(validate, name, destination):
+    """Report a failure only when every attempt fails.
+
+    The validator fetches the RO-Crate context from w3id.org several times and
+    reports a valid crate as invalid when one of those connections drops.
+    """
+    return all(validate(name, destination) for _ in range(VALIDATION_ATTEMPTS))
+
+
 class RunnerFixture(HistoryFixture):
     def setup_method(self):
         super().setup_method()
@@ -101,7 +110,7 @@ class RunnerTests(RunnerFixture):
         before = self.baseline_bytes()
         validate = RecordedCall(False)
         with monkeypatch.context() as context:
-            context.setattr(example_runner, "_validate", validate)
+            context.setattr(example_runner, VALIDATE, validate)
             with contextlib.redirect_stdout(io.StringIO()):
                 for _ in range(2):
                     assert not example_runner.run_examples(definitions, self.root)
@@ -109,7 +118,7 @@ class RunnerTests(RunnerFixture):
         self._assert_captures()
         _assert_recorded_requests(self, before)
 
-    def test_endpoint_failures_are_saved(self):
+    def test_endpoint_failures_are_saved(self, monkeypatch):
         endpoints = (
             f"{self.base}/bad-gateway",
             f"{self.base}/gateway-timeout",
@@ -118,8 +127,11 @@ class RunnerTests(RunnerFixture):
             f"{self.base}/invalid-redirect",
         )
         settings = Example("limits", "Limits", QUERY, endpoints)
+        validate = RecordedCall(False)
+        monkeypatch.setattr(example_runner, VALIDATE, validate)
         with contextlib.redirect_stdout(io.StringIO()):
             assert not example_runner.run_examples({settings.name: settings}, self.root)
+        assert validate.call_count == len(endpoints)
         captures = list((self.root / settings.name).iterdir())
         assert len(captures) == len(endpoints)
         assert {_retrieval_status(capture) for capture in captures} == {
@@ -140,7 +152,7 @@ class RunnerTests(RunnerFixture):
     def test_new_capture_directory(self, monkeypatch):
         settings = Example("new-example", "New example", QUERY, (self.endpoints[1],))
         with monkeypatch.context() as context:
-            context.setattr(example_runner, "_validate", RecordedCall(False))
+            context.setattr(example_runner, VALIDATE, RecordedCall(False))
             with contextlib.redirect_stdout(io.StringIO()):
                 assert not example_runner.run_examples(
                     {settings.name: settings}, self.root
@@ -148,25 +160,26 @@ class RunnerTests(RunnerFixture):
         attempts = list((self.root / settings.name).iterdir())
         assert len(attempts) == 1
 
-    def test_generated_crates_validate(self):
-        settings = Example("migration", "Migration", QUERY, self.endpoints, "csv")
-        with contextlib.redirect_stdout(io.StringIO()):
-            assert not example_runner.run_examples({settings.name: settings}, self.root)
+    def test_generated_crates_validate(self, monkeypatch):
+        settings = Example(
+            "migration",
+            "Migration",
+            QUERY,
+            (*self.endpoints, f"{self.base}/disconnect"),
+            "csv",
+        )
+        validate = example_runner._validate
+        monkeypatch.setattr(
+            example_runner,
+            VALIDATE,
+            lambda *crate: _validate_with_retries(validate, *crate),
+        )
+        assert not example_runner.run_examples({settings.name: settings}, self.root)
         attempts = list((self.root / settings.name).iterdir())
-        assert len(attempts) == 2
+        assert len(attempts) == 3
         for attempt in attempts:
             document = json.loads((attempt / "ro-crate-metadata.json").read_text())
             assert document["@context"] == "https://w3id.org/ro/crate/1.3/context"
-            validation = sh.Command("rocrate-validator")(
-                "--no-interactive",
-                "validate",
-                "-p",
-                "ro-crate-1.3",
-                str(attempt),
-                _ok_code=ANY_EXIT,
-                _return_cmd=True,
-            )
-            assert validation.exit_code == 0, validation.stdout + validation.stderr
 
     def _assert_captures(self):
         for name in (PRIMARY, SECONDARY):
@@ -185,9 +198,14 @@ class RunnerTests(RunnerFixture):
 class RunnerFailureTests(RunnerFixture):
     def test_invalid_crate_fails(self, monkeypatch):
         settings = Example("invalid-crate", "Invalid crate", QUERY, self.endpoints[:1])
-        monkeypatch.setattr(example_runner, "_validate", RecordedCall(True))
+        monkeypatch.setattr(example_runner, VALIDATE, RecordedCall(True))
         with contextlib.redirect_stdout(io.StringIO()):
             assert example_runner.run_examples({settings.name: settings}, self.root)
+
+    def test_validator_rejects_missing_metadata(self):
+        directory = self.root / "empty-crate"
+        directory.mkdir()
+        assert example_runner._validate("empty-crate", directory)
 
     def test_missing_capture_fails(self):
         settings = Example("empty-query", "Empty query", "", self.endpoints[:1])
